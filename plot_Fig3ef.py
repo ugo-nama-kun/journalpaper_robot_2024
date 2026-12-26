@@ -60,7 +60,7 @@ for i in range(N_grid):  # energy
             heatmap_food[i, j] += np.array(data['is_food_captured'][-1])
             tmp_food.append(np.array(data['is_food_captured'][-1]))
 
-            mean_activity = np.sqrt(((np.array(data["motor_action"]) - flat_action) ** 2)).mean(axis=1)  # RMS
+            mean_activity = np.sqrt(((np.array(data["motor_action"]) - flat_action) ** 2).mean(axis=1))  # RMS
             heatmap_activity[i, j] += exponential_moving_variance(mean_activity).mean()  # exponentially moving variance
             tmp_activity.append(exponential_moving_variance(mean_activity).mean())
 
