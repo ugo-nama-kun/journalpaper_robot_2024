@@ -6,9 +6,11 @@ Description: This script plots Figure S3e and 3f of the manuscript.
 """
 import json
 import glob
+import warnings
 from copy import deepcopy
 
 import numpy as np
+from scipy.stats import binomtest, t
 
 from const import FLAT_POSTURE_ACTION
 import matplotlib.pyplot as plt
@@ -26,7 +28,9 @@ heatmap_food = np.zeros((N_grid, N_grid))
 heatmap_activity = np.zeros((N_grid, N_grid))
 heatmap_prob_cooling = np.zeros((N_grid, N_grid))
 
-std_food = np.zeros((N_grid, N_grid))
+n_trials = np.zeros((N_grid, N_grid), dtype=int)
+food_ci_lower = np.zeros((N_grid, N_grid))
+food_ci_upper = np.zeros((N_grid, N_grid))
 std_activity = np.zeros((N_grid, N_grid))
 std_prob_cooling = np.zeros((N_grid, N_grid))
 
@@ -49,6 +53,12 @@ for i in range(N_grid):  # energy
     for j in range(N_grid):  # temp
 
         data_list = glob.glob(data_dir + f"/sample_{i}_{j}_*.json")
+        n = len(data_list)
+        if n < 2:
+            raise ValueError(f"Grid ({i}, {j}) has {n} trials; at least two are required.")
+        if n != 5:
+            warnings.warn(f"Grid ({i}, {j}) has {n} trials instead of 5; using the actual count.")
+        n_trials[i, j] = n
 
         tmp_food = []
         tmp_activity = []
@@ -70,12 +80,24 @@ for i in range(N_grid):  # energy
         heatmap_food[i, j] /= len(data_list)
         heatmap_activity[i, j] /= len(data_list)
         heatmap_prob_cooling[i, j] /= len(data_list)
-        std_food[i, j] = np.std(tmp_food)
-        std_activity[i, j] = np.std(tmp_activity)
-        std_prob_cooling[i, j] = np.std(tmp_prob_cooling)
+        # Use the sample standard deviation and the number of independent trials.
+        std_activity[i, j] = np.std(tmp_activity, ddof=1)
+        std_prob_cooling[i, j] = np.std(tmp_prob_cooling, ddof=1)
+
+        # Food capture is a binary outcome for each trial; use an exact
+        # two-sided binomial (Clopper--Pearson) 95% confidence interval.
+        if not np.all(np.isin(tmp_food, [0, 1])):
+            raise ValueError(f"Grid ({i}, {j}) contains non-binary food capture outcomes.")
+        food_ci = binomtest(int(np.sum(tmp_food)), n).proportion_ci(
+            confidence_level=0.95, method="exact"
+        )
+        food_ci_lower[i, j] = food_ci.low
+        food_ci_upper[i, j] = food_ci.high
 
 data_food = heatmap_food.transpose()
-std_food = std_food.transpose()
+n_trials = n_trials.transpose()
+food_ci_lower = food_ci_lower.transpose()
+food_ci_upper = food_ci_upper.transpose()
 
 data_activity = heatmap_activity.transpose()
 std_activity = std_activity.transpose()
@@ -125,7 +147,9 @@ color_blue = sns.color_palette("hls", 8)[5]
 n_energy_point = 8
 print(f"energy list: {x_axis_labels_original}")
 print(f"Energy of Left Panel: {x_axis_labels_original[n_energy_point]}")
-ci = 1.96 * std_activity[:, n_energy_point] / np.sqrt(len(std_activity[:, n_energy_point]))
+# Two-sided Student's t confidence interval for the mean across trials.
+n = n_trials[:, n_energy_point]
+ci = t.ppf(0.975, df=n - 1) * std_activity[:, n_energy_point] / np.sqrt(n)
 ax[0].plot(range(len(y_axis_data)),
            data_activity[:, n_energy_point],
            c=color_red)
@@ -136,14 +160,14 @@ ax[0].fill_between(range(len(y_axis_data)),
                    alpha=.1)
 
 ax0_1 = ax[0].twinx()
-ci = 1.96 * std_prob_cooling[:, n_energy_point] / np.sqrt(len(std_prob_cooling[:, n_energy_point]))
+ci = t.ppf(0.975, df=n - 1) * std_prob_cooling[:, n_energy_point] / np.sqrt(n)
 ax0_1.plot(range(len(y_axis_data)),
            data_prob_cooling[:, n_energy_point],
            c=color_blue,
            )
 ax0_1.fill_between(range(len(y_axis_data)),
-                   (data_prob_cooling[:, n_energy_point] - ci),
-                   (data_prob_cooling[:, n_energy_point] + ci),
+                   np.clip(data_prob_cooling[:, n_energy_point] - ci, 0, 1),
+                   np.clip(data_prob_cooling[:, n_energy_point] + ci, 0, 1),
                    color=color_blue,
                    alpha=.1)
 ax0_1.plot([9 * (40 - 20) / (60 - 20), ] * 2, [0, 1.1], "k--", alpha=0.5)
@@ -162,14 +186,13 @@ print(f"Temp. of Left Panel: {y_axis_labels_original[n_temp_point]}")
 
 color_red = sns.color_palette("hls", 8)[0]
 color_blue = sns.color_palette("hls", 8)[5]
-ci = 1.96 * std_food[n_temp_point, :] / np.sqrt(len(std_food[n_temp_point, :]))
 ax[1].plot(range(len(x_axis_data)),
            data_food[n_temp_point, :],
            c=color_red,
            )
 ax[1].fill_between(range(len(x_axis_data)),
-                   (data_food[n_temp_point, :] - ci),
-                   (data_food[n_temp_point, :] + ci),
+                   food_ci_lower[n_temp_point, :],
+                   food_ci_upper[n_temp_point, :],
                    color=color_red,
                    alpha=.1)
 ax[1].plot([0.8 * 9, ] * 2, [0, 1.1], "k--", alpha=0.5)
